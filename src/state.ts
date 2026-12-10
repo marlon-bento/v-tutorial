@@ -58,7 +58,7 @@ export const globalOptions = ref<TutorialOptions>({
   autoScroll: true,
   scrollBehavior: 'smooth',
   spotlightPadding: 6,
-  cardWidth: 370,
+  cardWidth: 430,
   showArrow: true,
   unstyled: false,
   actionTimeout: 800,
