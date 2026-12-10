@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.0.4](https://github.com/marlon-bento/v-tutorial/compare/v1.0.3...v1.0.4) (2026-12-10)
+
+
+### Bug Fixes
+
+* aumentando o tamanho do card para não espremer os botões ([a9a7af9](https://github.com/marlon-bento/v-tutorial/commit/a9a7af912ad71f66e7d1f96132e48e8c9804e19e))
+
 ## [1.0.3](https://github.com/marlon-bento/v-tutorial/compare/v1.0.2...v1.0.3) (2026-12-10)
 
 
