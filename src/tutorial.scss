@@ -408,6 +408,56 @@ assíncrona, os 4 escudos invisíveis de clique, o anel pulsante de spotlight e 
   opacity: 0;
 }
 
+
+// Botão discreto de fechar (X) exibido no cabeçalho apenas no mobile
+.v-tutorial-btn-close-mobile {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  margin: -0.25rem -0.35rem -0.25rem 0 !important;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--v-tutorial-muted);
+  cursor: pointer;
+  transition: background-color 0.15s ease, color 0.15s ease;
+
+  &:hover,
+  &:active {
+    background: color-mix(in srgb, var(--v-tutorial-muted), transparent 85%);
+    color: var(--v-tutorial-text);
+  }
+}
+
+// Ajustes visuais exclusivos para mobile (xs e sm) mantendo o desktop inalterado
+.v-tutorial-root.breakpoint-xs,
+.v-tutorial-root.breakpoint-sm {
+  .v-tutorial-nav-group {
+    width: 100%;
+    justify-content: space-between;
+  }
+
+  .v-tutorial-btn-prev {
+    border: 1px solid var(--v-tutorial-border);
+    padding: 0.45rem 0.85rem;
+    min-height: 36px;
+    white-space: nowrap;
+  }
+
+  .v-tutorial-btn-next,
+  .v-tutorial-wait-pill {
+    margin-left: auto !important;
+    padding: 0.45rem 1rem;
+    min-height: 36px;
+    white-space: nowrap;
+    display: inline-flex;
+    align-items: center;
+  }
+}
+
 // Respeita a preferência do sistema por redução de movimento
 @media (prefers-reduced-motion: reduce) {
   .v-tutorial-card,

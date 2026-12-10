@@ -170,7 +170,7 @@ estado visual de transição assíncrona, 4 escudos sincronizados, spotlight e S
                 </span>
 
                 <span
-                  v-if="currentStep.mode === 'wait-click'"
+                  v-if="currentStep.mode === 'wait-click' && !isMobileViewport"
                   :class="[
                     !isUnstyled && 'v-tutorial-mode-tag',
                     mergedClasses.modeTag,
@@ -178,6 +178,33 @@ estado visual de transição assíncrona, 4 escudos sincronizados, spotlight e S
                 >
                   {{ mergedLabels.interactiveBadge }}
                 </span>
+
+                <button
+                  v-if="isMobileViewport"
+                  type="button"
+                  :class="[
+                    !isUnstyled && 'v-tutorial-btn-close-mobile',
+                    mergedClasses.skipButton,
+                  ]"
+                  :aria-label="mergedLabels.skipTutorial"
+                  :title="mergedLabels.skipTutorial"
+                  @click.prevent="endTutorial(true)"
+                >
+                  <svg
+                    xmlns="http://www.w3.org/2000/svg"
+                    width="18"
+                    height="18"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="2"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  >
+                    <path d="M18 6l-12 12" />
+                    <path d="M6 6l12 12" />
+                  </svg>
+                </button>
               </div>
             </slot>
 
@@ -288,6 +315,7 @@ estado visual de transição assíncrona, 4 escudos sincronizados, spotlight e S
               >
                 <button
                   type="button"
+                  v-if="!isMobileViewport"
                   :class="[
                     !isUnstyled && 'v-tutorial-btn-skip btn btn-sm btn-outline-danger fw-semibold px-2 py-1',
                     mergedClasses.skipButton,
@@ -440,6 +468,7 @@ const {
   isFirstStep,
   isLastStep,
   activeBreakpoint,
+  isMobileViewport,
   globalOptions,
   configureTutorial,
   registerSteps,
