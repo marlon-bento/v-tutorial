@@ -274,7 +274,6 @@ export async function startTutorial(
     return
   }
 
-  isActive.value = true
   currentStepIndex.value = 0
   lastDirection.value = 'start'
   isTransitioning.value = true
@@ -304,9 +303,10 @@ export async function startTutorial(
       err
     )
   } finally {
+    isActive.value = true
     isTransitioning.value = false
   }
-
+  await nextTick()
   stepChangeListeners.forEach((cb) => cb(getContext('start')))
 }
 

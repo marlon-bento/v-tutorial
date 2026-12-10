@@ -1,9 +1,10 @@
 /*
 ========
 Composable de rastreamento geométrico do Spotlight, ResizeObserver e atalhos de teclado (src/useSpotlightTracker.ts).
-Isola a medição contínua do elemento alvo via requestAnimationFrame durante transições CSS,
-a observação de redimensionamento do DOM, os atalhos de teclado (Escape, ArrowRight, ArrowLeft)
-e o disparo do cálculo de posicionamento do card flutuante para manter o TutorialProvider.vue enxuto.
+Isola a medição contínua do elemento alvo via requestAnimationFrame durante transições de layout,
+a interpolação independente de taxa de atualização (60Hz/120Hz/144Hz+) do recorte SVG/anel/escudos,
+o fechamento limpo do recorte durante isTransitioning, a observação de redimensionamento do DOM
+e os atalhos de teclado.
 ========
 */
 import {
@@ -15,6 +16,37 @@ import {
 } from 'vue'
 import { useTutorial } from './useTutorial'
 import { calcularPosicaoCard } from './positioning'
+
+// Propriedades CSS capazes de alterar posição ou dimensões de elementos (ignora hover de cor/sombra/opacidade)
+const LAYOUT_TRANSITION_PROPS = new Set([
+  'all',
+  'transform',
+  'width',
+  'height',
+  'min-width',
+  'min-height',
+  'max-width',
+  'max-height',
+  'top',
+  'left',
+  'right',
+  'bottom',
+  'inset',
+  'margin',
+  'margin-top',
+  'margin-right',
+  'margin-bottom',
+  'margin-left',
+  'padding',
+  'padding-top',
+  'padding-right',
+  'padding-bottom',
+  'padding-left',
+  'flex',
+  'flex-basis',
+  'font-size',
+  'gap',
+])
 
 // Interface das propriedades recebidas do componente TutorialProvider.vue
 export interface OpcoesRastreadorSpotlight {
@@ -28,7 +60,7 @@ export interface OpcoesRastreadorSpotlight {
 /*
 Gerencia a medição de coordenadas do elemento alvo, observadores de layout e eventos de janela/teclado.
 Recebe: props (objeto reativo de props do TutorialProvider contendo padding, largura do card e opções de início).
-Devolve: refs e computeds prontos para o template (cardRef, hasTargetBox, spotlightBox e cardPosition).
+Devolve: refs e computeds prontos para o template (cardRef, hasTargetBox, spotlightBox, displaySpotlightBox, spotlightBackdropPath e cardPosition).
 Por que é usada: Retira toda a complexidade de loops requestAnimationFrame, ResizeObserver e listeners DOM de dentro do componente visual.
 */
 export function useSpotlightTracker(props: OpcoesRastreadorSpotlight) {
@@ -51,6 +83,9 @@ export function useSpotlightTracker(props: OpcoesRastreadorSpotlight) {
   // Referência ao elemento DOM do card flutuante para leitura dinâmica de altura (offsetHeight)
   const cardRef = ref<HTMLElement | null>(null)
 
+  // Altura cacheada do card flutuante em pixels (lida só na troca de passo ou ResizeObserver)
+  const cardHeight = ref(245)
+
   /*
   Define a referência do elemento HTML do card flutuante a partir do template.
   Recebe: el (Elemento DOM ou instância de componente passada pelo atributo :ref do Vue).
@@ -59,9 +94,17 @@ export function useSpotlightTracker(props: OpcoesRastreadorSpotlight) {
   */
   function setCardRef(el: unknown): void {
     cardRef.value = el instanceof HTMLElement ? el : null
+    if (cardRef.value) {
+      measureCardHeight()
+    }
   }
+
   // Caixa delimitadora (DOMRect) atual do(s) elemento(s) alvo do passo ativo
   const targetRect = ref<DOMRect | null>(null)
+
+  // Caixa interpolada em 60fps+ usada como fonte única para recorte SVG, anel e os 4 escudos
+  const displaySpotlightBox = ref({ x: 0, y: 0, width: 0, height: 0 })
+  let hasDisplaySpotlight = false
 
   // Dimensões atuais da janela de visualização (viewport) em pixels
   const viewportSize = ref({
@@ -69,8 +112,9 @@ export function useSpotlightTracker(props: OpcoesRastreadorSpotlight) {
     h: typeof window !== 'undefined' ? window.innerHeight : 768,
   })
 
-  // Identificador do frame ativo de requestAnimationFrame para cancelamento seguro
+  // Identificador do frame ativo de requestAnimationFrame e controle de delta-time
   let rafId: number | null = null
+  let lastFrameTime = 0
 
   // Timestamp limite (performance.now) até quando o rastreamento contínuo de transição deve rodar
   let transitionEndTime = 0
@@ -98,7 +142,7 @@ export function useSpotlightTracker(props: OpcoesRastreadorSpotlight) {
     )
   })
 
-  // Coordenadas finais do recorte do spotlight e dos 4 escudos já somadas ao padding configurado
+  // Coordenadas finais do recorte do spotlight já somadas ao padding configurado
   const spotlightBox = computed(() => {
     if (!targetRect.value) return { x: 0, y: 0, width: 0, height: 0 }
     const pad = effectivePadding.value
@@ -108,6 +152,39 @@ export function useSpotlightTracker(props: OpcoesRastreadorSpotlight) {
       width: targetRect.value.width + pad * 2,
       height: targetRect.value.height + pad * 2,
     }
+  })
+
+  // Caminho SVG único (fill-rule="evenodd"): fecha o recorte durante isTransitioning ou passos centralizados
+  const spotlightBackdropPath = computed(() => {
+    const vw = viewportSize.value.w
+    const vh = viewportSize.value.h
+    const outer = `M 0 0 H ${vw} V ${vh} H 0 Z`
+
+    if (isTransitioning.value || !hasTargetBox.value) {
+      return outer
+    }
+
+    const { x, y, width, height } = displaySpotlightBox.value
+    if (width <= 0 || height <= 0) {
+      return outer
+    }
+
+    const r = Math.min(12, width / 2, height / 2)
+    const right = x + width
+    const bottom = y + height
+
+    const cutout =
+      `M ${x + r} ${y} ` +
+      `H ${right - r} ` +
+      `Q ${right} ${y} ${right} ${y + r} ` +
+      `V ${bottom - r} ` +
+      `Q ${right} ${bottom} ${right - r} ${bottom} ` +
+      `H ${x + r} ` +
+      `Q ${x} ${bottom} ${x} ${bottom - r} ` +
+      `V ${y + r} ` +
+      `Q ${x} ${y} ${x + r} ${y} Z`
+
+    return `${outer} ${cutout}`
   })
 
   // Posição calculada do card e da seta indicadora com prevenção automática de colisão
@@ -122,7 +199,7 @@ export function useSpotlightTracker(props: OpcoesRastreadorSpotlight) {
         props.cardWidth ??
         globalOptions.value.cardWidth ??
         370,
-      cardHeight: cardRef.value?.offsetHeight || 245,
+      cardHeight: cardHeight.value,
       requestedPlacement: currentStep.value?.placement || 'auto',
       isMobileViewport: isMobileViewport.value,
       useMobileSheet:
@@ -131,37 +208,158 @@ export function useSpotlightTracker(props: OpcoesRastreadorSpotlight) {
   )
 
   /*
+  Lê a altura real do card fora do loop de 60fps para evitar forced synchronous layout.
+  Recebe: nada.
+  Devolve: void.
+  Por que é usada: Atualiza cardHeight apenas quando o passo muda ou o ResizeObserver detecta mudança real.
+  */
+  function measureCardHeight(): void {
+    const nextCardH = cardRef.value?.offsetHeight
+    if (nextCardH && Math.abs(cardHeight.value - nextCardH) >= 1) {
+      cardHeight.value = nextCardH
+    }
+  }
+
+  /*
+  Zera a caixa visual interpolada quando o passo não possui elemento alvo destacado ou está em transição.
+  Recebe: nada.
+  Devolve: void.
+  Por que é usada: Garante que o próximo passo já apareça encaixado no alvo certo sem arrastar da posição antiga.
+  */
+  function resetDisplaySpotlightBox(): void {
+    hasDisplaySpotlight = false
+    if (
+      displaySpotlightBox.value.x !== 0 ||
+      displaySpotlightBox.value.y !== 0 ||
+      displaySpotlightBox.value.width !== 0 ||
+      displaySpotlightBox.value.height !== 0
+    ) {
+      displaySpotlightBox.value = { x: 0, y: 0, width: 0, height: 0 }
+    }
+  }
+
+  /*
+  Interpola ou encaixa imediatamente o recorte visual do spotlight (SVG + anel + escudos).
+  Recebe: snap (se true, posiciona imediatamente sem interpolação) e dtMs (intervalo entre frames em ms).
+  Devolve: booleano indicando se ainda restam pixels para animar no próximo frame.
+  Por que é usada: Garante velocidade idêntica e fluida em telas de 60Hz, 120Hz, 144Hz ou 240Hz.
+  */
+  function syncDisplaySpotlightBox(snap = false, dtMs = 16.67): boolean {
+    if (isTransitioning.value || !hasTargetBox.value) {
+      resetDisplaySpotlightBox()
+      return false
+    }
+
+    const target = spotlightBox.value
+    if (snap || !hasDisplaySpotlight) {
+      displaySpotlightBox.value = { ...target }
+      hasDisplaySpotlight = true
+      return false
+    }
+
+    const cur = displaySpotlightBox.value
+    const dx = target.x - cur.x
+    const dy = target.y - cur.y
+    const dw = target.width - cur.width
+    const dh = target.height - cur.height
+
+    if (
+      Math.abs(dx) < 0.5 &&
+      Math.abs(dy) < 0.5 &&
+      Math.abs(dw) < 0.5 &&
+      Math.abs(dh) < 0.5
+    ) {
+      if (
+        cur.x !== target.x ||
+        cur.y !== target.y ||
+        cur.width !== target.width ||
+        cur.height !== target.height
+      ) {
+        displaySpotlightBox.value = { ...target }
+      }
+      return false
+    }
+
+    const clampedDt = Math.min(Math.max(dtMs, 4), 50)
+    const factor = 1 - Math.exp(-clampedDt / 45)
+
+    displaySpotlightBox.value = {
+      x: cur.x + dx * factor,
+      y: cur.y + dy * factor,
+      width: cur.width + dw * factor,
+      height: cur.height + dh * factor,
+    }
+    return true
+  }
+
+  /*
   Atualiza imediatamente as dimensões da janela e recalcula o DOMRect do elemento alvo atual.
   Recebe: nada.
   Devolve: void.
-  Por que é usada: Garante que o spotlight e o card acompanhem o botão destacado em tempo real.
+  Por que é usada: Garante que o spotlight e o card acompanhem o botão destacado em tempo real sem forced reflow no card.
   */
   function measureTargetNow(): void {
-    if (!isActive.value) return
-    viewportSize.value = {
-      w: window.innerWidth,
-      h: window.innerHeight,
+    if (!isActive.value || isTransitioning.value) return
+
+    const w = window.innerWidth
+    const h = window.innerHeight
+    if (viewportSize.value.w !== w || viewportSize.value.h !== h) {
+      viewportSize.value = { w, h }
     }
+
     if (!currentStep.value?.target || currentStep.value.placement === 'center') {
-      targetRect.value = null
+      if (targetRect.value !== null) targetRect.value = null
+      resetDisplaySpotlightBox()
       return
     }
-    targetRect.value = getStepBoundingRect(currentStep.value)
+
+    const nextRect = getStepBoundingRect(currentStep.value)
+    const prev = targetRect.value
+    if (prev !== nextRect) {
+      const changed =
+        !prev ||
+        !nextRect ||
+        Math.abs(prev.left - nextRect.left) >= 0.5 ||
+        Math.abs(prev.top - nextRect.top) >= 0.5 ||
+        Math.abs(prev.width - nextRect.width) >= 0.5 ||
+        Math.abs(prev.height - nextRect.height) >= 0.5
+
+      if (changed) {
+        targetRect.value = nextRect
+      }
+    }
+
+    if (!hasTargetBox.value) {
+      resetDisplaySpotlightBox()
+    } else if (!hasDisplaySpotlight) {
+      syncDisplaySpotlightBox(true)
+    }
   }
 
   /*
   Inicia uma janela temporária de atualização via requestAnimationFrame durante animações ou transições de layout.
-  Recebe: durationMs (duração do acompanhamento em milissegundos; padrão 500ms).
+  Recebe: durationMs (duração do acompanhamento em milissegundos; padrão 450ms).
   Devolve: void.
-  Por que é usada: Mantém 60fps suaves enquanto um menu ou modal desliza, mas desliga o loop (0% CPU) assim que a transição termina.
+  Por que é usada: Mantém 60fps+ suaves enquanto um menu ou modal desliza, mas desliga o loop (0% CPU) assim que assenta.
   */
-  function startTransitionTracking(durationMs = 500): void {
-    transitionEndTime = performance.now() + durationMs
+  function startTransitionTracking(durationMs = 450): void {
+    if (!isActive.value || isTransitioning.value) return
+    const nowInit = performance.now()
+    transitionEndTime = Math.max(transitionEndTime, nowInit + durationMs)
     if (rafId !== null) return
 
+    lastFrameTime = nowInit
     const tick = (now: number) => {
+      if (!isActive.value || isTransitioning.value) {
+        rafId = null
+        return
+      }
+      const dt = now - lastFrameTime
+      lastFrameTime = now
+
       measureTargetNow()
-      if (isActive.value && now < transitionEndTime) {
+      const stillAnimating = syncDisplaySpotlightBox(false, dt)
+      if (now < transitionEndTime || stillAnimating) {
         rafId = requestAnimationFrame(tick)
       } else {
         rafId = null
@@ -180,10 +378,15 @@ export function useSpotlightTracker(props: OpcoesRastreadorSpotlight) {
     if (resizeObserver) {
       resizeObserver.disconnect()
     }
-    if (typeof ResizeObserver === 'undefined' || !isActive.value) return
+    if (typeof ResizeObserver === 'undefined' || !isActive.value || isTransitioning.value) {
+      return
+    }
 
-    resizeObserver = new ResizeObserver(() => {
-      startTransitionTracking(350)
+    resizeObserver = new ResizeObserver((entries) => {
+      if (cardRef.value && entries.some((entry) => entry.target === cardRef.value)) {
+        measureCardHeight()
+      }
+      startTransitionTracking(300)
     })
 
     const elements = resolveStepElements(currentStep.value)
@@ -195,14 +398,25 @@ export function useSpotlightTracker(props: OpcoesRastreadorSpotlight) {
   }
 
   /*
-  Aciona o rastreamento curto quando ocorrem eventos de scroll, resize ou transições CSS na janela.
-  Recebe: nada.
+  Aciona o rastreamento curto quando ocorrem eventos de scroll, resize ou transições CSS de layout na janela.
+  Recebe: e (evento opcional disparado pela janela para filtrar animações internas e hovers de cor/sombra).
   Devolve: void.
-  Por que é usada: Reposiciona o spotlight se o usuário rolar a página ou se uma gaveta lateral animar.
+  Por que é usada: Reposiciona o spotlight se o usuário rolar a página ou se uma gaveta lateral animar sem disparar em hover de botões.
   */
-  function handleViewportEvent(): void {
-    if (!isActive.value) return
-    startTransitionTracking(400)
+  function handleViewportEvent(e?: Event): void {
+    if (!isActive.value || isTransitioning.value) return
+    if (e && (e.type === 'transitionrun' || e.type === 'animationstart')) {
+      if (e.target instanceof Element && e.target.closest('.v-tutorial-root')) {
+        return
+      }
+      if (e.type === 'transitionrun' && 'propertyName' in e) {
+        const prop = (e as TransitionEvent).propertyName
+        if (prop && !LAYOUT_TRANSITION_PROPS.has(prop)) {
+          return
+        }
+      }
+    }
+    startTransitionTracking(350)
   }
 
   /*
@@ -222,7 +436,16 @@ export function useSpotlightTracker(props: OpcoesRastreadorSpotlight) {
     }
   }
 
-  // Reinicia a medição e os observadores sempre que o estado ativo, passo ou breakpoint mudar
+  // Garante limpeza imediata da caixa interpolada sempre que o passo deixar de ter alvo
+  watch(hasTargetBox, (temAlvo) => {
+    if (!temAlvo || isTransitioning.value) {
+      resetDisplaySpotlightBox()
+    } else if (!hasDisplaySpotlight) {
+      syncDisplaySpotlightBox(true)
+    }
+  })
+
+  // Reinicia a medição e os observadores sempre que o estado ativo, transição, passo ou breakpoint mudar
   watch(
     () => [
       isActive.value,
@@ -233,7 +456,8 @@ export function useSpotlightTracker(props: OpcoesRastreadorSpotlight) {
       currentStep.value?.placement,
     ],
     () => {
-      if (!isActive.value) {
+      if (!isActive.value || isTransitioning.value) {
+        resetDisplaySpotlightBox()
         if (rafId) {
           cancelAnimationFrame(rafId)
           rafId = null
@@ -241,9 +465,10 @@ export function useSpotlightTracker(props: OpcoesRastreadorSpotlight) {
         resizeObserver?.disconnect()
         return
       }
+      measureCardHeight()
       measureTargetNow()
       attachElementObserver()
-      startTransitionTracking(600)
+      startTransitionTracking(450)
     },
     { immediate: true }
   )
@@ -289,6 +514,8 @@ export function useSpotlightTracker(props: OpcoesRastreadorSpotlight) {
     effectivePadding,
     hasTargetBox,
     spotlightBox,
+    displaySpotlightBox,
+    spotlightBackdropPath,
     cardPosition,
     measureTargetNow,
     startTransitionTracking,

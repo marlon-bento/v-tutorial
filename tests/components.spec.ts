@@ -2,7 +2,8 @@
 ========
 Suíte de testes dos componentes Vue <TutorialProvider> e <VTutorialStep> (tests/components.spec.ts).
 Valida o registro declarativo de passos no template, sincronização reativa de props,
-teleporte de conteúdo de slot, atalhos de teclado (Escape, ArrowRight, ArrowLeft) e modo Headless UI.
+teleporte de conteúdo de slot, atalhos de teclado (Escape, ArrowRight, ArrowLeft),
+modo Headless UI, consistência entre recorte SVG/anel/escudos e estado visual de transição.
 ========
 */
 import { describe, it, expect, beforeEach } from 'vitest'
@@ -149,6 +150,166 @@ describe('Escopo: Componentes <TutorialProvider> e <VTutorialStep> (TutorialProv
     await nextTick()
 
     expect(isActive.value).toBe(false)
+
+    wrapper.unmount()
+  })
+
+  it('Deve manter recorte SVG, anel e escudos de clique sincronizados ao avançar, voltar e retornar para passo centralizado', async () => {
+    criarElementoAlvoNoDom({
+      id: 'btn-sync-1',
+      x: 100,
+      y: 150,
+      width: 120,
+      height: 40,
+    })
+    criarElementoAlvoNoDom({
+      id: 'btn-sync-2',
+      x: 420,
+      y: 320,
+      width: 160,
+      height: 50,
+    })
+
+    const AppSync = defineComponent({
+      components: { TutorialProvider, VTutorialStep },
+      template: `
+        <TutorialProvider :spotlight-padding="6">
+          <VTutorialStep id="sync-centro" title="Centro" mode="info" placement="center" />
+          <VTutorialStep id="sync-alvo-1" title="Alvo 1" mode="info" target="#btn-sync-1" />
+          <VTutorialStep id="sync-alvo-2" title="Alvo 2" mode="info" target="#btn-sync-2" />
+        </TutorialProvider>
+      `,
+    })
+
+    const wrapper = mount(AppSync, { attachTo: document.body })
+    const { startTutorial, nextStep, prevStep } = useTutorial()
+
+    const verificarConsistenciaAlvo = (x: number, y: number, w: number, h: number) => {
+      const ring = document.querySelector('.v-tutorial-spotlight-ring') as HTMLElement | null
+      const shields = Array.from(
+        document.querySelectorAll('.v-tutorial-click-shield')
+      ) as HTMLElement[]
+      const path = document.querySelector('.v-tutorial-backdrop-path')
+
+      expect(ring).not.toBeNull()
+      expect(shields).toHaveLength(4)
+      expect(path).not.toBeNull()
+
+      expect(ring!.style.transform).toBe(`translate3d(${x}px, ${y}px, 0)`)
+      expect(ring!.style.width).toBe(`${w}px`)
+      expect(ring!.style.height).toBe(`${h}px`)
+
+      // Os 4 escudos devem cercar exatamente a mesma área do anel (nunca separados)
+      expect(shields[0].style.height).toBe(`${y}px`)
+      expect(shields[1].style.top).toBe(`${y + h}px`)
+      expect(shields[2].style.width).toBe(`${x}px`)
+      expect(shields[3].style.left).toBe(`${x + w}px`)
+
+      // O path SVG deve conter o recorte interno arredondado (Q) nas mesmas coordenadas
+      const d = path!.getAttribute('d') || ''
+      expect(d).toContain('Q')
+      expect(d).toContain(`${x + 12} ${y}`)
+    }
+
+    // 1. Passo centralizado: sem anel, sem escudos e SVG sem recorte interno
+    await startTutorial(undefined, true)
+    await nextTick()
+    expect(document.querySelector('.v-tutorial-spotlight-ring')).toBeNull()
+    expect(document.querySelectorAll('.v-tutorial-click-shield')).toHaveLength(0)
+    expect(document.querySelector('.v-tutorial-backdrop-path')?.getAttribute('d')).not.toContain('Q')
+
+    // 2. Avança para Alvo 1 (100-6=94, 150-6=144, 120+12=132, 40+12=52)
+    await nextStep()
+    await nextTick()
+    verificarConsistenciaAlvo(94, 144, 132, 52)
+
+    // 3. Avança para Alvo 2 (420-6=414, 320-6=314, 160+12=172, 50+12=62)
+    await nextStep()
+    await nextTick()
+    verificarConsistenciaAlvo(414, 314, 172, 62)
+
+    // 4. Volta para Alvo 1: anel, escudos e recorte SVG devem voltar juntos sem rastro
+    await prevStep()
+    await nextTick()
+    verificarConsistenciaAlvo(94, 144, 132, 52)
+
+    // 5. Volta para o passo centralizado: recorte SVG, anel e escudos devem sumir completamente
+    await prevStep()
+    await nextTick()
+    expect(document.querySelector('.v-tutorial-spotlight-ring')).toBeNull()
+    expect(document.querySelectorAll('.v-tutorial-click-shield')).toHaveLength(0)
+    expect(document.querySelector('.v-tutorial-backdrop-path')?.getAttribute('d')).not.toContain('Q')
+
+    wrapper.unmount()
+  })
+
+  it('Deve exibir estado de transição (ocultando o passo antigo e fechando o recorte SVG) enquanto aguarda carregamento assíncrono do próximo passo', async () => {
+    criarElementoAlvoNoDom({
+      id: 'btn-trans-1',
+      x: 80,
+      y: 120,
+      width: 100,
+      height: 40,
+    })
+    criarElementoAlvoNoDom({
+      id: 'btn-trans-2',
+      x: 360,
+      y: 260,
+      width: 140,
+      height: 44,
+    })
+
+    let liberarTransicao!: () => void
+    const bloqueioAssincrono = () =>
+      new Promise<void>((resolve) => {
+        liberarTransicao = resolve
+      })
+
+    const AppTransicao = defineComponent({
+      components: { TutorialProvider, VTutorialStep },
+      setup() {
+        return { bloqueioAssincrono }
+      },
+      template: `
+        <TutorialProvider :spotlight-padding="6">
+          <VTutorialStep id="t1" title="Passo 1" mode="info" target="#btn-trans-1" />
+          <VTutorialStep
+            id="t2"
+            title="Passo 2"
+            mode="info"
+            target="#btn-trans-2"
+            :before-enter="bloqueioAssincrono"
+          />
+        </TutorialProvider>
+      `,
+    })
+
+    const wrapper = mount(AppTransicao, { attachTo: document.body })
+    const { startTutorial, nextStep } = useTutorial()
+
+    await startTutorial(undefined, true)
+    await nextTick()
+    expect(document.querySelector('.v-tutorial-spotlight-ring')).not.toBeNull()
+
+    // Dispara nextStep sem aguardar ainda para inspecionar o estado intermediário de transição
+    const promessaAvanco = nextStep()
+    await nextTick()
+
+    const root = document.querySelector('.v-tutorial-root')
+    expect(root?.classList.contains('is-transitioning')).toBe(true)
+    expect(document.querySelector('.v-tutorial-transition-loader')).not.toBeNull()
+    expect(document.querySelector('.v-tutorial-spotlight-ring')).toBeNull()
+    expect(document.querySelector('.v-tutorial-backdrop-path')?.getAttribute('d')).not.toContain('Q')
+
+    // Libera o carregamento do passo 2 e confirma que o novo spotlight entra limpo no alvo 2
+    liberarTransicao()
+    await promessaAvanco
+    await nextTick()
+
+    expect(root?.classList.contains('is-transitioning')).toBe(false)
+    expect(document.querySelector('.v-tutorial-transition-loader')).toBeNull()
+    const ring = document.querySelector('.v-tutorial-spotlight-ring') as HTMLElement | null
+    expect(ring?.style.transform).toBe('translate3d(354px, 254px, 0)')
 
     wrapper.unmount()
   })

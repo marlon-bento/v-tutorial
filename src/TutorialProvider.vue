@@ -2,8 +2,8 @@
 ========
 Provedor visual e Headless do sistema de tutorial (src/TutorialProvider.vue).
 Delega o rastreamento de DOM/ResizeObserver para useSpotlightTracker.ts e os estilos para
-tutorial.scss, mantendo o componente focado na estrutura visual dos 4 escudos, spotlight,
-seta indicadora e Scoped Slots customizáveis.
+tutorial.scss, mantendo o componente focado na estrutura visual do backdrop SVG evenodd,
+estado visual de transição assíncrona, 4 escudos sincronizados, spotlight e Scoped Slots.
 ========
 -->
 <template>
@@ -17,27 +17,62 @@ seta indicadora e Scoped Slots customizáveis.
         :class="[
           !isUnstyled && 'v-tutorial-root',
           !isUnstyled && `breakpoint-${activeBreakpoint}`,
+          !isUnstyled && isTransitioning && 'is-transitioning',
           mergedClasses.root,
         ]"
       >
         <!-- SLOT OPCIONAL: Permite que o desenvolvedor adicione um controle externo se desejar -->
         <slot name="exit-button" v-bind="slotContext" />
 
-        <!-- CENÁRIO 1: Passo COM elemento destacado (4 escudos + Spotlight Ring) -->
-        <template v-if="hasTargetBox">
+        <!-- Backdrop único em SVG com path fill-rule="evenodd" (sem cache de <mask>) -->
+        <svg
+          v-if="!isUnstyled"
+          class="v-tutorial-backdrop-svg"
+          :viewBox="`0 0 ${viewportSize.w} ${viewportSize.h}`"
+          preserveAspectRatio="none"
+          aria-hidden="true"
+        >
+          <path
+            class="v-tutorial-backdrop-path"
+            :d="spotlightBackdropPath"
+            fill-rule="evenodd"
+          />
+        </svg>
+
+        <!-- CENÁRIO 0: Em transição (carregando rota, modal ou aguardando alvo no DOM) -->
+        <template v-if="isTransitioning">
+          <div
+            :class="[!isUnstyled && 'v-tutorial-transition-shield', mergedClasses.backdrop]"
+          ></div>
+
+          <slot name="transition" v-bind="slotContext">
+            <div
+              v-if="!isUnstyled"
+              class="v-tutorial-transition-loader"
+              role="status"
+              aria-live="polite"
+              aria-label="Carregando próximo passo"
+            >
+              <div class="v-tutorial-transition-spinner"></div>
+            </div>
+          </slot>
+        </template>
+
+        <!-- CENÁRIO 1: Passo COM elemento destacado (4 escudos + Spotlight Ring sincronizados) -->
+        <template v-else-if="hasTargetBox">
           <div
             :class="[!isUnstyled && 'v-tutorial-click-shield', mergedClasses.shield]"
             :style="{
               top: '0px',
               left: '0px',
               width: '100vw',
-              height: `${spotlightBox.y}px`,
+              height: `${displaySpotlightBox.y}px`,
             }"
           ></div>
           <div
             :class="[!isUnstyled && 'v-tutorial-click-shield', mergedClasses.shield]"
             :style="{
-              top: `${spotlightBox.y + spotlightBox.height}px`,
+              top: `${displaySpotlightBox.y + displaySpotlightBox.height}px`,
               left: '0px',
               width: '100vw',
               bottom: '0px',
@@ -46,26 +81,26 @@ seta indicadora e Scoped Slots customizáveis.
           <div
             :class="[!isUnstyled && 'v-tutorial-click-shield', mergedClasses.shield]"
             :style="{
-              top: `${spotlightBox.y}px`,
+              top: `${displaySpotlightBox.y}px`,
               left: '0px',
-              width: `${spotlightBox.x}px`,
-              height: `${spotlightBox.height}px`,
+              width: `${displaySpotlightBox.x}px`,
+              height: `${displaySpotlightBox.height}px`,
             }"
           ></div>
           <div
             :class="[!isUnstyled && 'v-tutorial-click-shield', mergedClasses.shield]"
             :style="{
-              top: `${spotlightBox.y}px`,
-              left: `${spotlightBox.x + spotlightBox.width}px`,
+              top: `${displaySpotlightBox.y}px`,
+              left: `${displaySpotlightBox.x + displaySpotlightBox.width}px`,
               right: '0px',
-              height: `${spotlightBox.height}px`,
+              height: `${displaySpotlightBox.height}px`,
             }"
           ></div>
 
           <slot
             name="spotlight"
             v-bind="slotContext"
-            :spotlight-box="spotlightBox"
+            :spotlight-box="displaySpotlightBox"
           >
             <div
               :class="[
@@ -74,22 +109,21 @@ seta indicadora e Scoped Slots customizáveis.
                 mergedClasses.spotlight,
               ]"
               :style="{
-                top: `${spotlightBox.y}px`,
-                left: `${spotlightBox.x}px`,
-                width: `${spotlightBox.width}px`,
-                height: `${spotlightBox.height}px`,
+                transform: `translate3d(${displaySpotlightBox.x}px, ${displaySpotlightBox.y}px, 0)`,
+                width: `${displaySpotlightBox.width}px`,
+                height: `${displaySpotlightBox.height}px`,
               }"
             ></div>
           </slot>
         </template>
 
-        <!-- CENÁRIO 2: Passo SEM elemento destacado (Backdrop centralizado) -->
+        <!-- CENÁRIO 2: Passo SEM elemento destacado (Bloqueador de cliques centralizado) -->
         <div
           v-else
           :class="[!isUnstyled && 'v-tutorial-full-backdrop', mergedClasses.backdrop]"
         ></div>
 
-        <!-- Card Flutuante do Tutorial -->
+        <!-- Card Flutuante do Tutorial (mantido montado para preservar o Teleport dos slots, oculto via CSS em is-transitioning) -->
         <div
           :ref="setCardRef"
           :class="[
@@ -100,10 +134,11 @@ seta indicadora e Scoped Slots customizáveis.
           :style="cardPosition.cardStyle"
           role="dialog"
           aria-modal="true"
+          :aria-hidden="isTransitioning || undefined"
         >
           <!-- Seta indicadora apontando para o elemento alvo -->
           <div
-            v-if="hasTargetBox && shouldShowArrow && cardPosition.arrowStyle"
+            v-if="!isTransitioning && hasTargetBox && shouldShowArrow && cardPosition.arrowStyle"
             :class="[
               !isUnstyled && 'v-tutorial-arrow',
               !isUnstyled && `arrow-${cardPosition.resolvedPlacement}`,
@@ -397,6 +432,7 @@ const emit = defineEmits<{
 
 const {
   isActive,
+  isTransitioning,
   steps,
   currentStepIndex,
   currentStep,
@@ -437,7 +473,7 @@ provide(TUTORIAL_PROVIDER_KEY, {
   registerDeclarativeStep,
   updateDeclarativeStep,
   unregisterDeclarativeStep,
-  activeStepId: computed(() => currentStep.value?.id || null),
+  activeStepId: computed(() => (isActive.value ? currentStep.value?.id || null : null)),
 })
 
 // Conecta os listeners internos aos emits do componente Vue
@@ -506,6 +542,7 @@ const slotContext = computed(() => ({
   progress: progress.value,
   isFirstStep: isFirstStep.value,
   isLastStep: isLastStep.value,
+  isTransitioning: isTransitioning.value,
   nextStep,
   prevStep,
   goToStep,
@@ -516,8 +553,10 @@ const slotContext = computed(() => ({
 // Inicializa o rastreador geométrico do Spotlight, ResizeObserver e atalhos de teclado
 const {
   setCardRef,
+  viewportSize,
   hasTargetBox,
-  spotlightBox,
+  displaySpotlightBox,
+  spotlightBackdropPath,
   cardPosition,
 } = useSpotlightTracker(props)
 

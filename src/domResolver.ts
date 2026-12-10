@@ -137,10 +137,10 @@ export function getStepBoundingRect(step: TutorialStep | null): DOMRect | null {
 }
 
 /*
-Realiza scroll suave até o elemento caso ele esteja fora da área visível da janela.
+Realiza scroll suave até o elemento apenas quando ele está realmente cortado fora da área visível da janela.
 Recebe: el (HTMLElement alvo), autoScrollAtivo (booleano) e scrollBehavior ('smooth' | 'auto').
 Devolve: Promise<void>.
-Por que é usada: Garante que elementos abaixo da dobra da página entrem na tela antes de medir o foco.
+Por que é usada: Evita travamentos desnecessários em elementos fixos de topo/rodapé (como logo e perfil) mantendo o scroll automático para itens fora da dobra.
 */
 export async function rolarParaElementoSeNecessario(
   el: HTMLElement,
@@ -150,11 +150,10 @@ export async function rolarParaElementoSeNecessario(
   if (!autoScrollAtivo || typeof window === 'undefined') return
 
   const rect = el.getBoundingClientRect()
-  const margin = 70
   const isInViewport =
-    rect.top >= margin &&
+    rect.top >= 0 &&
     rect.left >= 0 &&
-    rect.bottom <= window.innerHeight - margin &&
+    rect.bottom <= window.innerHeight &&
     rect.right <= window.innerWidth
 
   if (!isInViewport && typeof el.scrollIntoView === 'function') {
@@ -164,7 +163,7 @@ export async function rolarParaElementoSeNecessario(
         block: 'center',
         inline: 'nearest',
       })
-      await new Promise((r) => setTimeout(r, 220))
+      await new Promise((r) => setTimeout(r, 180))
     } catch {
       try {
         el.scrollIntoView()
@@ -179,7 +178,7 @@ export async function rolarParaElementoSeNecessario(
 Aguarda até que o elemento do passo exista no DOM e tenha dimensões maiores que zero.
 Recebe: step (passo alvo), autoScrollAtivo (booleano), scrollBehavior e timeoutMs.
 Devolve: Promise<HTMLElement | null>.
-Por que é usada: Sincroniza o spotlight com modais v-if e trocas de rota assíncronas e emite avisos claros em caso de falha.
+Por que é usada: Sincroniza o spotlight com modais v-if e trocas de rota assíncronas com checagem rápida a cada frame (16ms).
 */
 export async function aguardarElementoNoDom(
   step: TutorialStep | null,
@@ -199,7 +198,7 @@ export async function aguardarElementoNoDom(
         return el
       }
     }
-    await new Promise((r) => setTimeout(r, 40))
+    await new Promise((r) => setTimeout(r, 16))
   }
 
   const elementoFinal = resolveStepElement(step)

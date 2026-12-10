@@ -88,6 +88,7 @@ const props = withDefaults(
 
 const provider = inject(TUTORIAL_PROVIDER_KEY, null)
 const {
+  isActive,
   currentStep,
   registerDeclarativeStep,
   updateDeclarativeStep,
@@ -99,6 +100,7 @@ const stepId = props.id || `tutorial-step-${Math.random().toString(36).substring
 const canTeleportSlot = ref(false)
 
 const isCurrentStep = computed(() => {
+  if (!isActive.value) return false
   const activeId = provider?.activeStepId.value ?? currentStep.value?.id
   return activeId === stepId
 })

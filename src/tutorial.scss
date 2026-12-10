@@ -2,8 +2,8 @@
 ========
 Folha de estilos oficial da biblioteca v-tutorial (src/tutorial.scss).
 Define as variáveis CSS customizáveis (--v-tutorial-*), integração automática com temas
-claros e escuros (Bootstrap / Tabler), os 4 escudos invisíveis de clique, o anel pulsante
-de spotlight, o card flutuante, a seta indicadora e as transições suaves.
+claros e escuros (Bootstrap / Tabler), o backdrop SVG com recorte evenodd, estado de transição
+assíncrona, os 4 escudos invisíveis de clique, o anel pulsante de spotlight e o card flutuante.
 ========
 */
 
@@ -25,6 +25,15 @@ de spotlight, o card flutuante, a seta indicadora e as transições suaves.
   z-index: var(--v-tutorial-z-index);
   pointer-events: none;
   font-family: inherit;
+
+  // Durante carregamento de rota/modal, oculta imediatamente o passo anterior para dar resposta instantânea
+  &.is-transitioning {
+    .v-tutorial-card,
+    .v-tutorial-spotlight-ring {
+      opacity: 0 !important;
+      pointer-events: none !important;
+    }
+  }
 }
 
 // Adaptação automática de cores para Dark Mode ([data-bs-theme="dark"] ou classe .dark)
@@ -37,15 +46,66 @@ de spotlight, o card flutuante, a seta indicadora e as transições suaves.
   --v-tutorial-border: var(--tblr-border-color-translucent, rgba(255, 255, 255, 0.12));
 }
 
-// Fundo escurecido completo exibido quando o passo é centralizado (sem elemento alvo)
-.v-tutorial-full-backdrop {
+// Overlay escuro único em SVG com path fill-rule="evenodd" (sem box-shadow 9999px e sem bug de <mask>)
+.v-tutorial-backdrop-svg {
   position: fixed;
   inset: 0;
   width: 100vw;
   height: 100vh;
-  background: var(--v-tutorial-backdrop);
+  pointer-events: none;
+  z-index: calc(var(--v-tutorial-z-index) + 1);
+}
+
+.v-tutorial-backdrop-path {
+  fill: var(--v-tutorial-backdrop);
+}
+
+// Bloqueador de cliques em passos centralizados ou durante transições assíncronas
+.v-tutorial-full-backdrop,
+.v-tutorial-transition-shield {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
+  background: transparent;
   pointer-events: auto;
   z-index: calc(var(--v-tutorial-z-index) + 1);
+}
+
+// Indicador discreto de carregamento exibido apenas se a transição demorar mais de 180ms
+.v-tutorial-transition-loader {
+  position: fixed;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  z-index: calc(var(--v-tutorial-z-index) + 20);
+  pointer-events: none;
+  opacity: 0;
+  animation: vTutorialLoaderFadeIn 0.16s ease 0.18s forwards;
+}
+
+.v-tutorial-transition-spinner {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  border: 3px solid rgba(255, 255, 255, 0.22);
+  border-top-color: var(--v-tutorial-primary);
+  animation: vTutorialSpin 0.65s linear infinite;
+}
+
+@keyframes vTutorialLoaderFadeIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes vTutorialSpin {
+  to {
+    transform: rotate(360deg);
+  }
 }
 
 // Escudos transparentes que bloqueiam cliques fora da área do botão destacado
@@ -56,38 +116,45 @@ de spotlight, o card flutuante, a seta indicadora e as transições suaves.
   background: transparent;
 }
 
-// Anel luminoso ao redor do elemento alvo que projeta a sombra escura no restante da tela
+// Anel luminoso leve ao redor do elemento alvo (posicionado via translate3d em 60fps+)
 .v-tutorial-spotlight-ring {
   position: fixed;
+  top: 0;
+  left: 0;
   border-radius: 12px;
   border: 3px solid var(--v-tutorial-primary);
-  box-shadow: 0 0 0 9999px var(--v-tutorial-backdrop),
-    0 0 0 4px color-mix(in srgb, var(--v-tutorial-primary), transparent 70%),
-    0 0 28px color-mix(in srgb, var(--v-tutorial-primary), transparent 35%);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--v-tutorial-primary), transparent 70%),
+    0 0 24px color-mix(in srgb, var(--v-tutorial-primary), transparent 35%);
   pointer-events: none !important;
-  transition: top 0.2s cubic-bezier(0.16, 1, 0.3, 1),
-    left 0.2s cubic-bezier(0.16, 1, 0.3, 1),
-    width 0.2s cubic-bezier(0.16, 1, 0.3, 1),
-    height 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+  will-change: transform, width, height, opacity;
+  transition: opacity 0.12s ease;
   z-index: calc(var(--v-tutorial-z-index) + 2);
 
-  &.is-wait-click {
+  &.is-wait-click::after {
+    content: '';
+    position: absolute;
+    inset: -5px;
+    border-radius: inherit;
+    border: 3px solid var(--v-tutorial-primary);
+    pointer-events: none;
+    will-change: transform, opacity;
     animation: spotlightPulse 1.5s infinite ease-in-out;
   }
 }
 
 // Animação de pulsação do foco quando o passo aguarda o clique obrigatório do usuário
 @keyframes spotlightPulse {
-  0%,
-  100% {
-    box-shadow: 0 0 0 9999px var(--v-tutorial-backdrop),
-      0 0 0 4px color-mix(in srgb, var(--v-tutorial-primary), transparent 65%),
-      0 0 25px color-mix(in srgb, var(--v-tutorial-primary), transparent 35%);
+  0% {
+    transform: scale(1);
+    opacity: 0.75;
   }
-  50% {
-    box-shadow: 0 0 0 9999px var(--v-tutorial-backdrop),
-      0 0 0 9px color-mix(in srgb, var(--v-tutorial-primary), transparent 85%),
-      0 0 35px color-mix(in srgb, var(--v-tutorial-primary), transparent 15%);
+  70% {
+    transform: scale(1.06);
+    opacity: 0;
+  }
+  100% {
+    transform: scale(1.06);
+    opacity: 0;
   }
 }
 
@@ -103,9 +170,12 @@ de spotlight, o card flutuante, a seta indicadora e as transições suaves.
   pointer-events: auto;
   z-index: calc(var(--v-tutorial-z-index) + 15);
   overflow: visible;
-  transition: top 0.22s cubic-bezier(0.16, 1, 0.3, 1),
-    left 0.22s cubic-bezier(0.16, 1, 0.3, 1),
-    bottom 0.22s cubic-bezier(0.16, 1, 0.3, 1);
+  will-change: top, left, transform, opacity;
+  transition: top 0.18s cubic-bezier(0.16, 1, 0.3, 1),
+    left 0.18s cubic-bezier(0.16, 1, 0.3, 1),
+    bottom 0.18s cubic-bezier(0.16, 1, 0.3, 1),
+    transform 0.18s cubic-bezier(0.16, 1, 0.3, 1),
+    opacity 0.14s ease;
 }
 
 // Seta triangular (caret) posicionada na borda do card apontando para o elemento alvo
@@ -336,4 +406,21 @@ de spotlight, o card flutuante, a seta indicadora e as transições suaves.
 .tutorial-fade-enter-from,
 .tutorial-fade-leave-to {
   opacity: 0;
+}
+
+// Respeita a preferência do sistema por redução de movimento
+@media (prefers-reduced-motion: reduce) {
+  .v-tutorial-card,
+  .v-tutorial-spotlight-ring,
+  .v-tutorial-progress-bar,
+  .tutorial-fade-enter-active,
+  .tutorial-fade-leave-active {
+    transition: none !important;
+  }
+
+  .v-tutorial-spotlight-ring.is-wait-click::after,
+  .pulse-click-icon,
+  .v-tutorial-transition-spinner {
+    animation: none !important;
+  }
 }
