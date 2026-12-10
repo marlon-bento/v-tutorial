@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.0.3](https://github.com/marlon-bento/v-tutorial/compare/v1.0.2...v1.0.3) (2026-12-10)
+
+
+### Bug Fixes
+
+* melhoria na fluidez das animações e  melhoria nos tests ([f03a6a5](https://github.com/marlon-bento/v-tutorial/commit/f03a6a5dfc8458c7de6bff650a26173750d337b5))
+
 ## [1.0.2](https://github.com/marlon-bento/v-tutorial/compare/v1.0.1...v1.0.2) (2026-11-16)
 
 
