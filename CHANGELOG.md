@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.0.5](https://github.com/marlon-bento/v-tutorial/compare/v1.0.4...v1.0.5) (2026-12-10)
+
+
+### Bug Fixes
+
+* melhoria em como o modal funciona no mobile ([f2809f3](https://github.com/marlon-bento/v-tutorial/commit/f2809f37d6664f7e256e04a2ff517205873dca2e))
+
 ## [1.0.4](https://github.com/marlon-bento/v-tutorial/compare/v1.0.3...v1.0.4) (2026-12-10)
 
 
